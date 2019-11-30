@@ -1,0 +1,137 @@
+;;;   -*- Mode: LISP; Package: SARY; BASE: 10; Syntax: ANSI-Common-Lisp; -*-
+;;
+;; Copyright (c) 2018, Paul Meurer, University of Bergen
+;; http://clarino.uib.no
+;; All rights reserved.
+;; 
+;; Redistribution and use in source and binary forms, with or without
+;; modification, are permitted provided that the following conditions are met:
+;;     * Redistributions of source code must retain the above copyright
+;;       notice, this list of conditions and the following disclaimer.
+;;     * Redistributions in binary form must reproduce the above copyright
+;;       notice, this list of conditions and the following disclaimer in the
+;;       documentation and/or other materials provided with the distribution.
+;;     * Neither the name of Uni Research AS or University of Bergen nor the
+;;       names of its contributors may be used to endorse or promote products
+;;       derived from this software without specific prior written permission.
+;; 
+;; THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+;; ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+;; WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+;; DISCLAIMED. IN NO EVENT SHALL UNI RESEARCH AS OR THE UNIVERSITY OF BERGEN BE LIABLE
+;; FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+;; (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+;; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+;; ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+;; (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+;; SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+;;
+;; Parser for regexp strings
+
+(
+ :name "sary-regexp-parser"
+ :grammar "null-grammar"
+ :white-space ()
+ :case-sensitive t
+ :lex-cats (;;(regchar "[^\(\)\[\]\.!_+*]")
+	    (regchar (:charset-fn regchar-p :min-length 1 :max-length 1))
+	    (escaped-char (:charset-fn escaped-char-p :min-length 2 :max-length 2)))
+ )
+
+
+(defrule regexp
+    := rnode*)
+
+
+(defrule rnode*
+    := nodes-boolean
+    :build (build-regular-expression nodes-boolean))
+
+(defrule nodes-boolean
+    := rnode
+    :build (list rnode)
+    := reg-node
+    :build (list reg-node)
+    := (rnode nodes-boolean)
+    :build (list* rnode :seq nodes-boolean)
+    := (rnode "|" nodes-boolean)
+    :build (list* rnode :or nodes-boolean)
+    := (rnode "&" nodes-boolean)
+    :build (list* rnode :and nodes-boolean)
+    := (reg-node nodes-boolean)
+    :build (list* reg-node :seq nodes-boolean)
+    := (reg-node "|" nodes-boolean)
+    :build (list* reg-node :or nodes-boolean)
+    := (reg-node "&" nodes-boolean)
+    :build (list* reg-node :and nodes-boolean)
+    := ("!" reg-node)
+    :build `(:not ,reg-node)
+    := ("!" reg-node "|" nodes-boolean)
+    :build (list* `(:not ,reg-node)  :or nodes-boolean)
+    := ("!" reg-node "&" nodes-boolean)
+    :build (list* `(:not ,reg-node) :and nodes-boolean)
+    )
+
+(defrule reg-node
+    := ("(" rnode* ")")
+    :build (progn rnode*)
+    := ("(" rnode* ")" "?")
+    :build (list :? rnode*)
+    := ("(" rnode* ")" "*")
+    :build (list :* rnode*)
+    := ("(" rnode* ")" "+")
+    :build (list :+ rnode*)
+    )
+
+(defrule rchar
+    := regchar ;; regchar has length 1, or length 2 if it is escaped.
+    :build (char regchar (1- (length regchar))) ;; last char
+    := escaped-char
+    :build (let ((c (char escaped-char 1)))
+	     (if (find c "^()[].+*\\")
+		 c
+		 (list :char-class c)))
+    := "."
+    :build (progn :dot)
+    := range)
+
+(defrule rnode
+    := rchar
+    := (rchar "?")
+    :build `(:? ,rchar)
+    := (rchar "*")
+    :build `(:* ,rchar)
+    := (rchar "+")
+    :build `(:+ ,rchar)
+    #||:= range
+    := (range "?")
+    :build `(:? ,range)
+    := (range "*")
+    :build `(:* ,range)
+    := (range "+")
+    :build `(:+ ,range)||#
+    )
+
+(defrule range
+    := ("[" char-set* "]")
+    :build (cons :or char-set*)
+    := ("[^" char-set* "]")
+    :build (list :not (cons :or char-set*)))
+
+(defrule regchar1
+    := regchar)
+
+(defrule char-set*
+    := char-set
+    :build (list char-set)
+    := (char-set char-set*)
+    :build (cons char-set char-set*))
+
+(defrule char-set
+    := regchar
+    :build (char regchar 0)
+    := (regchar "-" regchar1)
+    :build (list :range (char regchar 0) (char regchar1 0)))
+
+
+;;; EOF
